@@ -12,13 +12,8 @@
 
 using namespace std;
 
-/*-={Includes}=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=*/
-
-#define MAX_VARS 75 // This algorithm can't handle anything bigger. 
-
 /*-={Classes}=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-*/
 
-// She gon' get fat asf.
 class Solver {
     public:
         
@@ -28,17 +23,27 @@ class Solver {
 
         // Helper functions
         bool decide(); 
+        vector<Lit> calc_reason(Lit p);
+        void scan(const vector<Lit>& clause, vector<Lit>& learned);
+        int analyze(CRef cr, CRef &lr);
         bool resolve_conflicts(); 
-        bool update_imps(); 
-        bool update_vars();
         void backtrack(unsigned level);
-        bool propogate(); 
+        CRef propogate(); 
+        bool set_var_cnt(); 
 
         // Core API
         bool new_var(Var var); 
-        bool add_clause(vector<Lit> clause); 
+        CRef add_clause(vector<Lit> clause); 
         bool solve(); 
         void trace();
+
+        // Debug Functions
+        void dump_clause(const Clause& c);
+        void dump_clause(CRef cr);
+        void dump_clauses();
+        void dump_state();
+
+        Clause& clause_at(CRef cr) { return clauses[cr.i]; }
 
     protected:
 
@@ -50,6 +55,8 @@ class Solver {
 
         vector<Clause> clauses;    // Contains a list of clauses in the solver
                                    
+        vector<Clause> learnts;    // Contains a list of learned clauses 
+                                   
         vector<Lit> literals;      // Contains a list of literals in the solver
 
         vector<Var> uvars;         // Tracks unassigned variables, essentially
@@ -59,7 +66,7 @@ class Solver {
                                    // the order they were assigned. Stores vars
                                    // as lits to retain assignment information.
 
-        vector<int> trail_lvl;     // Companion vector for trail denoting the
+        vector<int> trail_lim;     // Companion vector for trail denoting the
                                    // decision level of a segment.
 
         vector<int> assign;        // Companion array for both uvars and
@@ -67,5 +74,16 @@ class Solver {
                                    // information. -1 at index 3 indicates var 
                                    // 3 has been assigned to false.
 
+        vector<CRef> reason;       // Var indexed list containing the clause 
+                                   // that forced the assignment
+
+        vector<int> var_level;     // Var indexed list containing the decision 
+                                   // level a var was assigned at. 
+
+        vector<bool> seen;         // Only relevant in analyze, kept as a class
+                                   // field for the sake of size management.
+
+        int counter;               // Only relevant in analyze. Kept as a class 
+                                   // variable for function decomp.
 };
 

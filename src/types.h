@@ -31,6 +31,13 @@ typedef int Var;
 
 /*-={Structs}=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-*/
 
+struct CRef {
+    int i;
+    bool operator == (CRef cr) const { return i == cr.i; }
+    bool operator != (CRef cr) const { return i != cr.i; }
+};
+constexpr CRef CRef_Undef = { INT_MAX };
+
 struct Lit {
     Var x; 
     
