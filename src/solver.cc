@@ -91,7 +91,6 @@ vector<Lit> Solver::calc_reason(Lit p) {
     return r;
 }
 
-
 void Solver::scan(const vector<Lit>& clause, vector<Lit>& learned) {
     for (auto &lit : clause) {
         Var v = var(lit);
@@ -153,12 +152,17 @@ int Solver::analyze(CRef cr, CRef &lr) {
 
     int bt = 0;
     if (learned.size() > 1) {
-        for (int i = 0; i+1 < learned.size(); ++i) {
-            Lit lit = learned[i];
-            Var v = var(lit);
-            int lvl = var_level[v];
-            bt = (bt < lvl) ? lvl : bt;
+        swap(learned[0], learned.back());
+        int max = 1; // index of highest decision level non UIP lit
+        bt = var_level[var(learned[1])];
+        for (int i = 2; i < learned.size(); ++i) {
+            int lvl = var_level[var(learned[i])];
+            if (lvl > bt) {
+                bt = lvl;
+                max = i;
+            }
         }
+        swap(learned[1], learned[max]);
     }
 
     lr = add_clause(learned);
@@ -168,32 +172,28 @@ int Solver::analyze(CRef cr, CRef &lr) {
 
 // Unsets all assignments made after `level`
 void Solver::backtrack(unsigned level) {
-    while (trail_lim[level] < trail.size()) {
-        Lit l = trail.back(); Var v = var(l);
-        uvars.push_back(v);
-        assign[v] = 0;
-        var_level[v] = 0;
-        reason[v] = CRef_Undef;
-        trail.pop_back();
-    }
+    if (decision_level > level) {
+        while (trail_lim[level] < trail.size()) {
+            Lit l = trail.back(); Var v = var(l);
+            uvars.push_back(v);
+            assign[v] = 0;
+            var_level[v] = 0;
+            reason[v] = CRef_Undef;
+            trail.pop_back();
+        }
 
-    trail_lim.resize(level);
-    decision_level = level;
-    prop_head = trail.size();
+        trail_lim.resize(level);
+        decision_level = level;
+        prop_head = trail.size();
+    }
 }
 
-// Unsets the previous assignment, and flips it. Returns false if conflict
-// remains unsolved.
-bool Solver::resolve_conflicts() {
-    if (decision_level == 0)
-        return false;
+bool Solver::is_true(Lit l) {
+    return (assign[var(l)] < 0 && sign(l)) || (assign[var(l)] > 0 && !sign(l));
+}
 
-    Lit decision = trail[trail_lim[decision_level-1]];
-    backtrack(decision_level-1);
-    assign[var(decision)] = sign(~decision) ? -1 : 1;
-    trail.push_back(~decision);
-
-    return (propogate() == CRef_Undef);
+bool Solver::is_false(Lit l) {
+    return (assign[var(l)] > 0 && sign(l)) || (assign[var(l)] < 0 && !sign(l));
 }
 
 // Performs unit propogration and propogates logical consequences from decide.
@@ -201,68 +201,83 @@ CRef Solver::propogate() {
     // While we have lits in the trail that have not propogated.
     while (prop_head < trail.size()) {
         Lit p = trail[prop_head++];
-
+        vector<CRef> &watchers = watched[toInt(p)];
+        
         // Check if each clause is satisfied or not, OR is unit. 
-        for (int i = 0; i < clauses.size(); ++i) {
-            CRef cr = CRef{ i };
+        int wr = 0; int rd = 0; // Write pointer and read pointer basically
+        while (rd < watchers.size()) {
+            CRef cr = watchers[rd]; rd++;
             Clause& clause = clause_at(cr);
-            int unassigned = 0;
-            Lit last_unassigned;
-            bool satisfied = false;
 
-            // loop over clauses lits.
-            for (auto& lit: clause.data) {
-                Var v = var(lit);
-                // if lit is unassigned, mark as such. 
-                if (assign[v] == 0) {
-                    last_unassigned = lit;
-                    unassigned++;
-                // if lit is assigned, see if it satsifies the clause
-                } else {
-                    if (sign(lit) ^ (assign[v] == 1)) { 
-                        satisfied = true; 
-                        break; 
-                    }
-                }
+    if (clause.data[0] == ~p) swap(clause.data[0], clause.data[1]);
+            Lit o = clause.data[0]; // If no swap data 0 was already the other
+
+            if (is_true(o)) {
+                watchers[wr] = cr;
+                wr++;
+                continue;
             }
 
-            // Clause is satisfied.
-            if (satisfied) continue;
-            // Clause is not satisfied, and all lits are assigned. Conflict
-            if (unassigned == 0) return cr;
-            // Clause is not satisfied, but there is an unassigned lit. Unit. 
-            if (unassigned == 1) {
-                Var v = var(last_unassigned);
-                assign[v] = (sign(last_unassigned)) ? -1 : 1;
-                trail.push_back(last_unassigned);
+            bool migrated = false;
+            for (int i = 2; i < clause.data.size(); ++i) {
+                    if (!is_false(clause.data[i])) {
+                        swap(clause.data[1], clause.data[i]);
+                        watched[toInt(~clause.data[1])].push_back(cr);
+                        migrated = true;
+                        break;
+                    }
+            }
+            if (migrated) continue;
+
+            watchers[wr] = cr;
+            wr++;
+            if (!is_false(o)) {
+                Var v = var(o);
+                assign[v] = (sign(o)) ? -1 : 1;
+                trail.push_back(o);
                 var_level[v] = decision_level;
                 reason[v] = cr;
                 auto rm = remove(uvars.begin(), uvars.end(), v);
                 uvars.erase(rm);
+            } else {
+                while (rd < watchers.size()) { 
+                    watchers[wr] = watchers[rd];
+                    wr++; rd++;
+                }
+                watchers.resize(wr);
+                return cr;
             }
         }
+        watchers.resize(wr);
     }
-
     return CRef_Undef;
+}
+
+void Solver::attach_clause(CRef cr) {
+    Clause &clause = clause_at(cr);
+
+    // Valid state but no need to watch when unit.
+    if (clause.data.size() > 1) {
+        Lit p = clause.data[0]; Lit q = clause.data[1];
+        watched[toInt(~p)].push_back(cr); watched[toInt(~q)].push_back(cr);
+    }
 }
  
 // Adds a new variable to the solver, does nothing for duplicate vars.
 bool Solver::new_var(Var var) {
-    if (find(uvars.begin(), uvars.end(), var) != uvars.end())
+    if (assign.size() > var)
         return false;
-    else {
-        uvars.push_back(var);
-        sort(uvars.begin(), uvars.end());
+    int old_size = assign.size();
+    watched.resize(2*(var+1));
+    assign.resize(var+1, 0);
+    reason.resize(var+1, CRef_Undef);
+    var_level.resize(var+1, 0);
+    seen.resize(var+1, false);
 
-        if (var >= assign.size()) {
-            assign.resize(var+1, 0);
-            reason.resize(var+1, CRef_Undef);
-            var_level.resize(var+1, 0);
-            seen.resize(var+1, false);
-        }
-
-        return true;
-    }
+    for (int i = old_size; i <= var; ++i)
+        uvars.push_back(i);
+    sort(uvars.begin(), uvars.end());
+    return true;
 }
 
 // Adds a clause to the solver.
@@ -279,22 +294,26 @@ CRef Solver::add_clause(vector<Lit> clause) {
 
     clauses.push_back(c);
 
-    return { (int)clauses.size()-1 };
-}
+    CRef cr = { (int)clauses.size()-1 };
+ 
+    // Just handle asserting unit clauses now.
+    if (clause.size() == 1) {
+        Lit p = clause[0];
+        Var v = var(p);
+        if (decision_level == 0 && assign[v] == 0) {
+            assign[v] = sign(p) ? -1 : 1;
+            trail.push_back(p);
+            var_level[v] = decision_level;
+            reason[v] = CRef_Undef;
+            auto rm = remove(uvars.begin(), uvars.end(), v);
+            uvars.erase(rm);
+        } 
+    } else {
+        attach_clause(cr);
+    }
 
-// Iteratively attempt to find a mapping such that all clauses evaluate to true
-// else return false.
-// bool Solver::solve() {
-//     for (;;) {
-//         if (!decide())
-//             break;
-//         while (propogate() != CRef_Undef) {
-//             if (!resolve_conflicts()) 
-//                 return false;
-//         }
-//     }
-//     return true;
-// }
+    return cr;
+}
 
 bool Solver::solve() {
     for (;;) {
@@ -312,7 +331,7 @@ bool Solver::solve() {
             backtrack(bt);
 
             Clause &learned = clause_at(lr);
-            Lit uip = learned.data.back();
+            Lit uip = learned.data[0];
             Var uip_v = var(uip);
             
             trail.push_back(uip);

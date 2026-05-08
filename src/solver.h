@@ -23,13 +23,15 @@ class Solver {
 
         // Helper functions
         bool decide(); 
+        bool migrate(CRef cr);
+        void attach_clause(CRef cr);
         vector<Lit> calc_reason(Lit p);
         void scan(const vector<Lit>& clause, vector<Lit>& learned);
         int analyze(CRef cr, CRef &lr);
-        bool resolve_conflicts(); 
         void backtrack(unsigned level);
+        bool is_true(Lit l);
+        bool is_false(Lit l);
         CRef propogate(); 
-        bool set_var_cnt(); 
 
         // Core API
         bool new_var(Var var); 
@@ -85,5 +87,8 @@ class Solver {
 
         int counter;               // Only relevant in analyze. Kept as a class 
                                    // variable for function decomp.
+        
+        // Watched literal table. 
+        vector<vector<CRef>> watched; 
 };
 
